@@ -181,6 +181,22 @@ const quantile = (sorted: number[], q: number): number => {
   return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
 };
 
+const dayNumber = (date: Date) => Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS);
+
+/**
+ * Canvis entre registres de dies consecutius. Els buits es descarten per no atribuir
+ * a un sol dia canvis acumulats durant diversos dies.
+ */
+export const getConsecutiveDayChanges = (data: WeightRecord[]): { date: Date; change: number }[] => {
+  const changes: { date: Date; change: number }[] = [];
+  for (let index = 1; index < data.length; index++) {
+    if (dayNumber(data[index].date) - dayNumber(data[index - 1].date) === 1) {
+      changes.push({ date: data[index].date, change: data[index].weight - data[index - 1].weight });
+    }
+  }
+  return changes;
+};
+
 export const calculateWeekdayStats = (
   data: WeightRecord[],
   metric: 'change' | 'weight' = 'change'
@@ -189,16 +205,12 @@ export const calculateWeekdayStats = (
   const shortLabels = ['Dl', 'Dt', 'Dc', 'Dj', 'Dv', 'Ds', 'Dg'];
   const valuesByDay: number[][] = Array.from({ length: 7 }, () => []);
 
-  const dayNumber = (date: Date) => Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY_MS);
+  const samples = metric === 'weight'
+    ? data.map(record => ({ date: record.date, change: record.weight }))
+    : getConsecutiveDayChanges(data);
 
-  data.forEach((record, index) => {
-    if (metric === 'change') {
-      // Només es comparen registres de dies consecutius per no atribuir canvis de diversos dies a un sol dia
-      if (index === 0 || dayNumber(record.date) - dayNumber(data[index - 1].date) !== 1) return;
-    }
-    const value = metric === 'weight' ? record.weight : record.weight - data[index - 1].weight;
-    const mondayIndex = (record.date.getDay() + 6) % 7;
-    valuesByDay[mondayIndex].push(value);
+  samples.forEach(({ date, change }) => {
+    valuesByDay[(date.getDay() + 6) % 7].push(change);
   });
 
   return valuesByDay.map((values, index) => {
@@ -217,5 +229,64 @@ export const calculateWeekdayStats = (
       q3: quantile(sorted, 0.75)
     };
   });
+};
+
+export interface WeeklyChange {
+  key: string;
+  label: string;
+  startDate: Date;
+  average: number;
+  change: number;
+}
+
+/** Canvi de la mitjana de cada setmana respecte a la setmana anterior (només setmanes pròximes). */
+export const calculateWeeklyChanges = (data: WeightRecord[]): WeeklyChange[] => {
+  const weeks = groupData(data, 'week').reverse();
+  const result: WeeklyChange[] = [];
+
+  for (let index = 1; index < weeks.length; index++) {
+    const gapDays = (weeks[index].firstDate.getTime() - weeks[index - 1].firstDate.getTime()) / DAY_MS;
+    if (gapDays > 10) continue;
+    result.push({
+      key: weeks[index].key,
+      label: weeks[index].label,
+      startDate: weeks[index].firstDate,
+      average: weeks[index].avg,
+      change: weeks[index].avg - weeks[index - 1].avg
+    });
+  }
+  return result;
+};
+
+export interface ChangeBin {
+  from: number;
+  to: number;
+  center: number;
+  count: number;
+}
+
+export const calculateChangeHistogram = (data: WeightRecord[], binSize = 0.25) => {
+  const changes = getConsecutiveDayChanges(data).map(item => item.change);
+  if (changes.length === 0) return { bins: [] as ChangeBin[], total: 0, median: 0, riseShare: 0 };
+
+  const limit = Math.max(binSize, Math.ceil(Math.max(...changes.map(Math.abs)) / binSize) * binSize);
+  const binCount = Math.round((limit * 2) / binSize);
+  const bins: ChangeBin[] = Array.from({ length: binCount }, (_, index) => {
+    const from = -limit + index * binSize;
+    return { from, to: from + binSize, center: from + binSize / 2, count: 0 };
+  });
+
+  changes.forEach(change => {
+    const index = Math.min(binCount - 1, Math.max(0, Math.floor((change + limit) / binSize)));
+    bins[index].count++;
+  });
+
+  const sorted = [...changes].sort((a, b) => a - b);
+  return {
+    bins,
+    total: changes.length,
+    median: quantile(sorted, 0.5),
+    riseShare: changes.filter(change => change > 0).length / changes.length
+  };
 };
 

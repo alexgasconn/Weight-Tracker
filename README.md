@@ -9,6 +9,8 @@ Aplicació web personal i minimalista per registrar pesos, explorar tendències 
 - Filtre global per períodes predefinits o dates personalitzades.
 - Distribució per setmana, quinzena, mes o trimestre.
 - Boxplot per dia de la setmana per comparar pujades, baixades i distribucions.
+- Canvi setmanal (mitjana de cada setmana vs. l'anterior) amb la millor i la pitjor setmana.
+- Histograma de fluctuació diària amb amplada d'interval configurable.
 - IMC i calendari mensual, setmanal i anual.
 - Historial agrupat, ordenable i amb eliminació de registres.
 - Previsió amb diversos models i interval estimat.

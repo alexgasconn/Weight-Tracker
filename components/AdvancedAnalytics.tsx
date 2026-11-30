@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { WeightRecord } from '../types';
 import DistributionChart from './DistributionChart';
 import WeekdayAnalysis from './WeekdayAnalysis';
+import WeeklyChangeChart from './WeeklyChangeChart';
+import ChangeHistogram from './ChangeHistogram';
 
 interface AdvancedAnalyticsProps {
   data: WeightRecord[];
@@ -34,6 +36,8 @@ const AdvancedAnalytics: React.FC<AdvancedAnalyticsProps> = ({ data }) => {
 
         <DistributionChart data={data} period={period} />
       </div>
+      <WeeklyChangeChart data={data} />
+      <ChangeHistogram data={data} />
       <WeekdayAnalysis data={data} />
     </div>
   );
