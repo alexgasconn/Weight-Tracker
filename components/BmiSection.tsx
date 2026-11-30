@@ -17,6 +17,15 @@ interface BmiSectionProps {
   currentBmi: number;
 }
 
+const MIN_BMI = 15;
+const MAX_BMI = 35;
+const BMI_SEGMENTS = [
+  { start: MIN_BMI, end: 18.5, color: '#93c5fd' },
+  { start: 18.5, end: 25, color: '#34d399' },
+  { start: 25, end: 30, color: '#fbbf24' },
+  { start: 30, end: MAX_BMI, color: '#f87171' }
+] as const;
+
 // SVG Arc Math Helper
 const polarToCartesian = (centerX: number, centerY: number, radius: number, angleInDegrees: number) => {
   const angleInRadians = (angleInDegrees - 180) * Math.PI / 180.0;
@@ -37,10 +46,6 @@ const describeArc = (x: number, y: number, radius: number, startAngle: number, e
 };
 
 const BmiSection: React.FC<BmiSectionProps> = ({ data, currentBmi }) => {
-  // BMI Categories and Gauge Configuration
-  const MIN_BMI = 15;
-  const MAX_BMI = 35;
-
   // Map BMI value to Angle (0 to 180 degrees)
   const mapBmiToAngle = (bmi: number) => {
     const clamped = Math.min(Math.max(bmi, MIN_BMI), MAX_BMI);
@@ -48,14 +53,6 @@ const BmiSection: React.FC<BmiSectionProps> = ({ data, currentBmi }) => {
   };
 
   const currentAngle = mapBmiToAngle(currentBmi);
-
-  // Define segments [Start BMI, End BMI, Color]
-  const segments = [
-    { start: MIN_BMI, end: 18.5, color: '#93c5fd' }, // Underweight (Blue-300)
-    { start: 18.5, end: 25, color: '#34d399' },      // Normal (Green-400)
-    { start: 25, end: 30, color: '#fbbf24' },        // Overweight (Amber-400)
-    { start: 30, end: MAX_BMI, color: '#f87171' },   // Obese (Red-400)
-  ];
 
   const getBmiCategory = (bmi: number) => {
     if (bmi < 18.5) return { label: 'Baix Pes', color: '#3b82f6', textColor: 'text-blue-600', range: '< 18.5' };
@@ -66,9 +63,11 @@ const BmiSection: React.FC<BmiSectionProps> = ({ data, currentBmi }) => {
 
   const category = getBmiCategory(currentBmi);
 
-  // Filter data for chart (last 90 entries / days)
   const chartData = useMemo(() => {
-    const base = data.slice(-90).map(d => ({
+    if (data.length === 0) return [];
+    const cutoff = new Date(data[data.length - 1].date);
+    cutoff.setDate(cutoff.getDate() - 90);
+    const base = data.filter(record => record.date >= cutoff).map(d => ({
       date: d.date,
       bmi: d.bmi,
       formattedDate: d.date.toLocaleDateString('ca-ES', { month: 'short', day: 'numeric' })
@@ -82,11 +81,7 @@ const BmiSection: React.FC<BmiSectionProps> = ({ data, currentBmi }) => {
       return { ...pt, bmi_smoothed: smooth };
     });
 
-    // Attach category index based on segments for the smoothed value
-    return withSmoothed.map(pt => {
-      const idx = segments.findIndex(s => pt.bmi_smoothed >= s.start && pt.bmi_smoothed < s.end);
-      return { ...pt, categoryIndex: idx === -1 ? segments.length - 1 : idx };
-    });
+    return withSmoothed;
   }, [data]);
 
   const CustomTooltip = ({ active, payload, label }: any) => {
@@ -102,7 +97,7 @@ const BmiSection: React.FC<BmiSectionProps> = ({ data, currentBmi }) => {
   };
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden w-full">
+    <div className="panel w-full overflow-hidden">
       <div className="bg-gray-50/50 border-b border-gray-100 px-6 py-4">
         <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
           <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -119,14 +114,14 @@ const BmiSection: React.FC<BmiSectionProps> = ({ data, currentBmi }) => {
           <div className="relative w-full max-w-[300px] aspect-[2/1] mb-2">
             <svg className="w-full h-full overflow-visible" viewBox="0 0 200 110">
               {/* Render Segments */}
-              {segments.map((seg, i) => (
+              {BMI_SEGMENTS.map((seg, i) => (
                 <path
                   key={i}
                   d={describeArc(100, 100, 85, mapBmiToAngle(seg.start), mapBmiToAngle(seg.end))}
                   fill="none"
                   stroke={seg.color}
                   strokeWidth="15"
-                  strokeLinecap={i === 0 ? "round" : i === segments.length - 1 ? "round" : "butt"}
+                  strokeLinecap={i === 0 ? "round" : i === BMI_SEGMENTS.length - 1 ? "round" : "butt"}
                 />
               ))}
 
@@ -183,15 +178,14 @@ const BmiSection: React.FC<BmiSectionProps> = ({ data, currentBmi }) => {
                 <ReferenceLine y={25} stroke="#f59e0b" strokeDasharray="3 3" />
 
                 {/* Background bands per BMI segment (use fillOpacity for consistent transparency) */}
-                {segments.map((seg, i) => (
-                  <ReferenceArea
-                    key={i}
-                    y1={seg.start}
-                    y2={seg.end}
-                    strokeOpacity={0}
-                    fill={seg.color}
-                    fillOpacity={0.15}
-                  />
+                {BMI_SEGMENTS.map((seg, i) => (
+                  <React.Fragment key={i}>
+                    <ReferenceArea
+                      y1={seg.start}
+                      y2={seg.end}
+                      shape={<rect fill={seg.color} fillOpacity={0.15} stroke="none" />}
+                    />
+                  </React.Fragment>
                 ))}
 
                 {/* Rolling mean line (2-day) */}

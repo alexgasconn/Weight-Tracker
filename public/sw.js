@@ -1,8 +1,7 @@
-const CACHE_NAME = 'pes-tracker-v3';
+const CACHE_NAME = 'pes-tracker-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/index.css',
   '/manifest.json',
   '/icon.svg',
   '/icon-maskable.svg'
@@ -33,7 +32,7 @@ self.addEventListener('activate', event => {
 // Fetch strategy:
 //   - Navigation requests → Network-first, fallback to cached /index.html (SPA offline)
 //   - Same-origin static assets → Cache-first, then update cache in background (stale-while-revalidate)
-//   - Cross-origin requests (CDN, Google Sheets) → Network-only, fail gracefully
+//   - Cross-origin requests (Google Sheets) → Network-only, fail gracefully
 self.addEventListener('fetch', event => {
   const { request } = event;
   const url = new URL(request.url);

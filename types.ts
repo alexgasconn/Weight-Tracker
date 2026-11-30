@@ -18,6 +18,7 @@ export interface WeightStats {
 
 export enum TimeRange {
   ALL = 'ALL',
+  CUSTOM = 'CUSTOM',
   MONTH1 = '1M',
   MONTH3 = '3M',
   YEAR1 = '1Y',
@@ -42,4 +43,31 @@ export interface StatGroup {
   max: number;
   firstDate: Date;
   lastDate: Date;
+}
+
+export interface SummaryStats {
+  current: number;
+  currentBmi: number;
+  start: number;
+  change: number;
+  changePercent: number;
+  average: number;
+  min: number;
+  max: number;
+  volatility: number;
+  weeklyRate: number;
+  recordCount: number;
+}
+
+export interface WeekdayStat {
+  day: number;
+  label: string;
+  shortLabel: string;
+  count: number;
+  average: number;
+  median: number;
+  min: number;
+  max: number;
+  q1: number;
+  q3: number;
 }

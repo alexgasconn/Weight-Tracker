@@ -25,9 +25,12 @@ const ConfirmModal: React.FC<ConfirmModalProps> = ({ isOpen, title, message, onC
             initial={{ opacity: 0, scale: 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.9 }}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-title"
             className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[90%] max-w-sm bg-white rounded-2xl shadow-2xl z-[90] p-6"
           >
-            <h3 className="text-lg font-bold text-gray-900 mb-2">{title}</h3>
+            <h3 id="confirm-title" className="text-lg font-bold text-gray-900 mb-2">{title}</h3>
             <p className="text-gray-600 mb-6">{message}</p>
             <div className="flex gap-3">
               <button

@@ -32,8 +32,12 @@ export const saveLocalData = (data: WeightRecord[]) => {
   }
 };
 
-export const addWeightRecord = async (weight: number, date: Date): Promise<WeightRecord[]> => {
-  const currentData = getLocalData();
+export const addWeightRecord = async (
+  weight: number,
+  date: Date,
+  baseData: WeightRecord[] = getLocalData()
+): Promise<WeightRecord[]> => {
+  const currentData = baseData;
   
   const newRecord: WeightRecord = {
     date,
@@ -64,8 +68,11 @@ export const addWeightRecord = async (weight: number, date: Date): Promise<Weigh
   return updatedData;
 };
 
-export const deleteWeightRecord = async (date: Date): Promise<WeightRecord[]> => {
-  const currentData = getLocalData();
+export const deleteWeightRecord = async (
+  date: Date,
+  baseData: WeightRecord[] = getLocalData()
+): Promise<WeightRecord[]> => {
+  const currentData = baseData;
   const updatedData = currentData.filter(r => r.date.getTime() !== date.getTime());
   saveLocalData(updatedData);
   return updatedData;

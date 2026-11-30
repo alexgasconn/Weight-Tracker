@@ -8,11 +8,8 @@ interface CalendarProps {
 
 const weekdayLabels = ['Dl', 'Dm', 'Dc', 'Dj', 'Dv', 'Ds', 'Dg'];
 
-const isSameDay = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-
 const Calendar: React.FC<CalendarProps> = ({ data }) => {
-    const [visibleMonth, setVisibleMonth] = useState(() => new Date());
+    const [visibleMonth, setVisibleMonth] = useState(() => data[data.length - 1]?.date ?? new Date());
     const [viewMode, setViewMode] = useState<'monthly' | 'weekly' | 'yearly'>('monthly');
     const [colorize, setColorize] = useState<boolean>(false);
 
@@ -21,6 +18,15 @@ const Calendar: React.FC<CalendarProps> = ({ data }) => {
         data.forEach(r => {
             const key = `${r.date.getFullYear()}-${r.date.getMonth()}-${r.date.getDate()}`;
             map.set(key, r);
+        });
+        return map;
+    }, [data]);
+
+    const deltasByDay = useMemo(() => {
+        const map = new Map<string, number | null>();
+        data.forEach((record, index) => {
+            const key = `${record.date.getFullYear()}-${record.date.getMonth()}-${record.date.getDate()}`;
+            map.set(key, index > 0 ? record.weight - data[index - 1].weight : null);
         });
         return map;
     }, [data]);
@@ -84,15 +90,17 @@ const Calendar: React.FC<CalendarProps> = ({ data }) => {
 
     const yearTiles = useMemo(() => {
         const year = visibleMonth.getFullYear();
-        const months = [] as { month: number; avg: number | null }[];
-        for (let m = 0; m < 12; m++) {
-            const start = new Date(year, m, 1);
-            const end = new Date(year, m + 1, 1);
-            const monthRecords = data.filter(d => d.date >= start && d.date < end).map(d => d.weight);
-            const avg = monthRecords.length ? monthRecords.reduce((a, b) => a + b, 0) / monthRecords.length : null;
-            months.push({ month: m, avg });
-        }
-        return months;
+        const accumulators = Array.from({ length: 12 }, () => ({ sum: 0, count: 0 }));
+        data.forEach(record => {
+            if (record.date.getFullYear() !== year) return;
+            const bucket = accumulators[record.date.getMonth()];
+            bucket.sum += record.weight;
+            bucket.count++;
+        });
+        return accumulators.map((bucket, month) => ({
+            month,
+            avg: bucket.count ? bucket.sum / bucket.count : null
+        }));
     }, [visibleMonth, data]);
 
     const goMonth = (delta: number) => {
@@ -113,25 +121,15 @@ const Calendar: React.FC<CalendarProps> = ({ data }) => {
         setVisibleMonth(next);
     };
 
-    const findPreviousRecord = (currentDate: Date) => {
-        // find last record strictly before currentDate
-        for (let i = data.length - 1; i >= 0; i--) {
-            if (data[i].date.getTime() < new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate()).getTime()) {
-                return data[i];
-            }
-        }
-        return null;
-    };
-
     return (
-        <section className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-            <div className="flex items-center justify-between mb-4">
+        <section className="panel p-4 sm:p-6">
+            <div className="mb-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div>
                     <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">Calendari</h3>
                     <p className="text-sm text-gray-500">Navega per setmana/mes/any i veu el pes diari amb la seva variació</p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <div className="inline-flex rounded-md bg-gray-50 p-1">
                         <button onClick={() => setViewMode('weekly')} className={`px-3 py-1 text-sm ${viewMode === 'weekly' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500'}`}>Setmana</button>
                         <button onClick={() => setViewMode('monthly')} className={`px-3 py-1 text-sm ${viewMode === 'monthly' ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500'}`}>Mes</button>
@@ -176,8 +174,7 @@ const Calendar: React.FC<CalendarProps> = ({ data }) => {
                         const inMonth = d.getMonth() === visibleMonth.getMonth();
                         const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
                         const record = recordsByDay.get(key);
-                        const prev = record ? findPreviousRecord(d) : null;
-                        const delta = record && prev ? parseFloat((record.weight - prev.weight).toFixed(2)) : null;
+                        const delta = record ? (deltasByDay.get(key) ?? null) : null;
 
                         const deltaClass = delta === null ? 'text-gray-400' : delta > 0 ? 'text-rose-600' : delta < 0 ? 'text-emerald-600' : 'text-gray-600';
 
@@ -213,8 +210,7 @@ const Calendar: React.FC<CalendarProps> = ({ data }) => {
                     {weekGrid.map((d) => {
                         const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
                         const record = recordsByDay.get(key);
-                        const prev = record ? findPreviousRecord(d) : null;
-                        const delta = record && prev ? parseFloat((record.weight - prev.weight).toFixed(2)) : null;
+                        const delta = record ? (deltasByDay.get(key) ?? null) : null;
                         const deltaClass = delta === null ? 'text-gray-400' : delta > 0 ? 'text-rose-600' : delta < 0 ? 'text-emerald-600' : 'text-gray-600';
                         const bgStyle = colorize && record ? { background: weightToColor(record.weight) } : undefined;
                         return (

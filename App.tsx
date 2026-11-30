@@ -1,257 +1,379 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { fetchWeightData, getDemoData, addWeightRecord, deleteWeightRecord } from './services/dataService';
-import { WeightRecord, TimeRange } from './types';
+import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { addWeightRecord, deleteWeightRecord, fetchWeightData, getDemoData } from './services/dataService';
+import { TimeRange, WeightRecord } from './types';
 import StatsCard from './components/StatsCard';
 import WeightChart from './components/WeightChart';
-import AggregatedStats from './components/AggregatedStats';
-import AdvancedAnalytics from './components/AdvancedAnalytics';
 import BmiSection from './components/BmiSection';
-import PredictionSection from './components/PredictionSection';
 import AddWeightModal from './components/AddWeightModal';
 import ConfirmModal from './components/ConfirmModal';
-import Calendar from './components/Calendar';
+import { calculateSummaryStats, filterRecordsByRange } from './utils/statsUtils';
+import { downloadWeightCsv } from './utils/exportUtils';
 import { formatNumber } from './utils/formatUtils';
 
-const ScaleIcon = () => <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 6l3 1m0 0l-3 9a5.002 5.002 0 006.001 0M6 7l3 9M6 7l6-2m6 2l3-1m-3 1l-3 9a5.002 5.002 0 006.001 0M18 7l3 9m-3-9l-6-2m0-2v2m0 16V5m0 16H9m3 0h3" /></svg>;
-const TrendIcon = () => <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg>;
-const CalendarIcon = () => <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>;
+const AdvancedAnalytics = lazy(() => import('./components/AdvancedAnalytics'));
+const PredictionSection = lazy(() => import('./components/PredictionSection'));
+const AggregatedStats = lazy(() => import('./components/AggregatedStats'));
+const Calendar = lazy(() => import('./components/Calendar'));
+
+type ActiveTab = 'summary' | 'analysis' | 'history' | 'prediction';
+
+const rangeOptions: { label: string; value: TimeRange }[] = [
+  { label: '2 setmanes', value: TimeRange.WEEK2 },
+  { label: '1 mes', value: TimeRange.MONTH1 },
+  { label: '3 mesos', value: TimeRange.MONTH3 },
+  { label: '6 mesos', value: TimeRange.MONTH6 },
+  { label: '1 any', value: TimeRange.YEAR1 },
+  { label: '2 anys', value: TimeRange.YEAR2 },
+  { label: 'Tot', value: TimeRange.ALL },
+  { label: 'Personalitzat', value: TimeRange.CUSTOM }
+];
+
+const tabOptions: { id: ActiveTab; label: string }[] = [
+  { id: 'summary', label: 'Resum' },
+  { id: 'analysis', label: 'Anàlisi' },
+  { id: 'history', label: 'Historial' },
+  { id: 'prediction', label: 'Previsió' }
+];
 
 function App() {
-    const [data, setData] = useState<WeightRecord[]>([]);
-    const [loading, setLoading] = useState<boolean>(true);
-    const [error, setError] = useState<string | null>(null);
-    const [timeRange, setTimeRange] = useState<TimeRange>(TimeRange.YEAR1);
-    const [usingDemoData, setUsingDemoData] = useState<boolean>(false);
-    const [activeTab, setActiveTab] = useState<'summary' | 'charts' | 'prediction' | 'table'>('summary');
-    const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
-    const [syncing, setSyncing] = useState<boolean>(false);
-    const [recordToDelete, setRecordToDelete] = useState<Date | null>(null);
+  const [data, setData] = useState<WeightRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [usingDemoData, setUsingDemoData] = useState(false);
+  const [timeRange, setTimeRange] = useState(TimeRange.YEAR1);
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('summary');
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [recordToDelete, setRecordToDelete] = useState<Date | null>(null);
 
-    useEffect(() => {
-        loadData();
+  useEffect(() => {
+    void loadData();
+    const params = new URLSearchParams(window.location.search);
+    const requestedTab = params.get('tab');
+    if (requestedTab === 'charts' || requestedTab === 'analysis') setActiveTab('analysis');
+    if (requestedTab === 'history' || requestedTab === 'table') setActiveTab('history');
+    if (requestedTab === 'prediction') setActiveTab('prediction');
+    if (params.get('action') === 'add' || (window as Window & { __openAddModal?: boolean }).__openAddModal) {
+      setIsModalOpen(true);
+    }
+  }, []);
 
-        const params = new URLSearchParams(window.location.search);
-        const tab = params.get('tab');
-        if (tab === 'charts') setActiveTab('charts');
-        if (tab === 'prediction') setActiveTab('prediction');
-        if (params.get('action') === 'add' || (window as any).__openAddModal) {
-            setIsModalOpen(true);
-        }
-    }, []);
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(null), 3200);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
 
-    const loadData = async (forceRefresh = false) => {
-        if (forceRefresh) setSyncing(true);
-        else setLoading(true);
+  const loadData = async (forceRefresh = false) => {
+    setSyncing(forceRefresh);
+    if (!forceRefresh) setLoading(true);
+    setError(null);
+    try {
+      const records = await fetchWeightData(forceRefresh);
+      if (records.length === 0) throw new Error('No hi ha dades disponibles.');
+      setData(records);
+      setUsingDemoData(false);
+      setCustomStart(previous => previous || toInputDate(records[0].date));
+      setCustomEnd(previous => previous || toInputDate(records[records.length - 1].date));
+      if (forceRefresh) setNotice('Dades sincronitzades.');
+    } catch (cause) {
+      console.error(cause);
+      if (data.length === 0) {
+        const demo = getDemoData();
+        setData(demo);
+        setUsingDemoData(true);
+        setCustomStart(toInputDate(demo[0].date));
+        setCustomEnd(toInputDate(demo[demo.length - 1].date));
+        setError('No s’ha pogut connectar amb el full de càlcul. Es mostren dades de demostració.');
+      } else {
+        setError('No s’ha pogut sincronitzar. Continuen disponibles les dades guardades al dispositiu.');
+      }
+    } finally {
+      setLoading(false);
+      setSyncing(false);
+    }
+  };
 
-        setError(null);
-        try {
-            const records = await fetchWeightData(forceRefresh);
-            if (records.length === 0) throw new Error('No data found');
-            setData(records);
-            setUsingDemoData(false);
-        } catch (err) {
-            console.error(err);
-            if (!forceRefresh) {
-                setError("No s'ha pogut connectar amb el Google Sheet (possibly CORS). Mostrant dades de demostració.");
-                const demo = getDemoData();
-                setData(demo);
-                setUsingDemoData(true);
-            }
-        } finally {
-            setLoading(false);
-            setSyncing(false);
-        }
-    };
+  const handleSaveRecord = async (weight: number, date: Date) => {
+    try {
+      const updated = await addWeightRecord(weight, date, data);
+      setData(updated);
+      setUsingDemoData(false);
+      setError(null);
+      setNotice('Registre desat al dispositiu.');
+    } catch (cause) {
+      console.error('Error desant el registre:', cause);
+      throw cause;
+    }
+  };
 
-    const handleSaveRecord = async (weight: number, date: Date) => {
-        try {
-            const updatedData = await addWeightRecord(weight, date);
-            setData(updatedData);
-            setUsingDemoData(false);
-        } catch (err) {
-            console.error('Error saving record:', err);
-        }
-    };
+  const confirmDelete = async () => {
+    if (!recordToDelete) return;
+    try {
+      const updated = await deleteWeightRecord(recordToDelete, data);
+      setData(updated);
+      setNotice('Registre eliminat.');
+    } catch (cause) {
+      console.error('Error eliminant el registre:', cause);
+      setError("No s'ha pogut eliminar el registre.");
+    } finally {
+      setRecordToDelete(null);
+    }
+  };
 
-    const handleDeleteRecord = async (date: Date) => setRecordToDelete(date);
+  const filteredData = useMemo(
+    () => filterRecordsByRange(data, timeRange, customStart, customEnd),
+    [data, timeRange, customStart, customEnd]
+  );
+  const stats = useMemo(() => calculateSummaryStats(filteredData), [filteredData]);
+  const selectedRangeLabel = rangeOptions.find(option => option.value === timeRange)?.label ?? 'Període';
 
-    const confirmDelete = async () => {
-        if (!recordToDelete) return;
-        try {
-            const updatedData = await deleteWeightRecord(recordToDelete);
-            setData(updatedData);
-        } catch (err) {
-            console.error('Error deleting record:', err);
-        } finally {
-            setRecordToDelete(null);
-        }
-    };
+  const selectTab = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-    const stats = useMemo(() => {
-        if (data.length === 0) return null;
-        const currentRecord = data[data.length - 1];
-        const current = currentRecord.weight;
-        const currentBmi = currentRecord.bmi;
-        const start = data[0].weight;
-        const totalChange = current - start;
-        const thirtyDaysAgo = new Date();
-        thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-        const recentRecords = data.filter(d => d.date >= thirtyDaysAgo);
-        const monthAvg = recentRecords.length ? recentRecords.reduce((a, b) => a + b.weight, 0) / recentRecords.length : current;
-        const min = Math.min(...data.map(d => d.weight));
-        const max = Math.max(...data.map(d => d.weight));
-        return { current, currentBmi, start, totalChange, monthAvg, min, max };
-    }, [data]);
+  const exportCsv = () => {
+    downloadWeightCsv(filteredData, `seguiment-pes-${new Date().toISOString().slice(0, 10)}.csv`);
+    setNotice(`${filteredData.length} registres exportats en CSV.`);
+  };
 
-    return (
-        <div className="min-h-screen bg-gray-50 text-gray-800 pb-24 sm:pb-12 font-sans">
-            <header className="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-40">
-                <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                        <div className="p-2 bg-blue-600 rounded-lg text-white shadow-md"><ScaleIcon /></div>
-                        <h1 className="text-lg sm:text-xl font-bold text-gray-900 tracking-tight">Seguiment de Pes</h1>
-                    </div>
-
-                    <div className="flex items-center gap-3">
-                        {usingDemoData && <span className="px-2 py-0.5 bg-yellow-100 text-yellow-800 text-[10px] sm:text-xs font-semibold rounded-full border border-yellow-200">Demo</span>}
-                        <button onClick={() => loadData(true)} disabled={syncing} className={`p-2 rounded-lg transition-all ${syncing ? 'bg-gray-100 text-gray-400' : 'bg-blue-50 text-blue-600 hover:bg-blue-100'}`} title="Sincronitzar">
-                            <svg xmlns="http://www.w3.org/2000/svg" className={`h-5 w-5 ${syncing ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                        </button>
-                    </div>
-                </div>
-            </header>
-
-            <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 mt-4 sm:mt-8">
-                {error && (
-                    <div className="mb-6 bg-orange-50 border-l-4 border-orange-400 p-4 rounded-md shadow-sm flex justify-between items-center">
-                        <div className="flex items-center">
-                            <div className="flex-shrink-0"><svg className="h-5 w-5 text-orange-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" /></svg></div>
-                            <div className="ml-3"><p className="text-sm text-orange-700">{error}</p></div>
-                        </div>
-                        <button onClick={loadData} className="text-sm text-orange-600 hover:text-orange-800 underline font-medium">Reintentar</button>
-                    </div>
-                )}
-
-                {loading ? (
-                    <div className="h-64 flex flex-col items-center justify-center space-y-4"><div className="w-12 h-12 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin"></div><p className="text-gray-500 animate-pulse">Carregant dades...</p></div>
-                ) : stats ? (
-                    <div className="space-y-6 sm:space-y-8">
-                        <div className="hidden sm:block space-y-8">
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                                <StatsCard title="Pes Actual" value={`${formatNumber(stats.current)} kg`} subtitle={`${stats.totalChange > 0 ? '+' : ''}${formatNumber(stats.totalChange)} kg des de l'inici`} trend={stats.totalChange < 0 ? 'down' : stats.totalChange > 0 ? 'up' : 'neutral'} color="blue" icon={<ScaleIcon />} />
-                                <StatsCard title="Mitjana (30 dies)" value={`${formatNumber(stats.monthAvg)} kg`} subtitle="Últim mes" color="purple" icon={<CalendarIcon />} />
-                                <StatsCard title="Mínim Assolit" value={`${formatNumber(stats.min)} kg`} subtitle="Millor registre" color="green" trend="down" />
-                                <StatsCard title="Màxim Registrat" value={`${formatNumber(stats.max)} kg`} subtitle="Pic històric" color="red" trend="up" />
-                            </div>
-
-                            <section className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-                                <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-6 gap-4">
-                                    <div>
-                                        <h2 className="text-lg font-bold text-gray-900 flex items-center gap-2"><TrendIcon /> Evolució del Pes</h2>
-                                        <p className="text-sm text-gray-500">Tendència diària i suavitzat</p>
-                                    </div>
-
-                                    <div className="bg-gray-100 p-1 rounded-lg inline-flex self-start sm:self-center">
-                                        {[{ label: '2 Setmanes', value: TimeRange.WEEK2 }, { label: '1 Mes', value: TimeRange.MONTH1 }, { label: '3 Mesos', value: TimeRange.MONTH3 }, { label: '6 Mesos', value: TimeRange.MONTH6 }, { label: '1 Any', value: TimeRange.YEAR1 }, { label: '2 Anys', value: TimeRange.YEAR2 }, { label: 'Tot', value: TimeRange.ALL }].map((option) => (
-                                            <button key={option.value} onClick={() => setTimeRange(option.value)} className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${timeRange === option.value ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}>{option.label}</button>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                <WeightChart data={data} timeRange={timeRange} />
-                            </section>
-
-                            <Calendar data={data} />
-
-                            <PredictionSection data={data} />
-                            <AdvancedAnalytics data={data} />
-                            <BmiSection data={data} currentBmi={stats.currentBmi!} />
-                            <AggregatedStats data={data} onDelete={handleDeleteRecord} />
-                        </div>
-
-                        <div className="sm:hidden">
-                            <AnimatePresence mode="wait">
-                                {activeTab === 'summary' && (
-                                    <motion.div key="summary" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-4">
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <StatsCard title="Pes Actual" value={`${formatNumber(stats.current)} kg`} subtitle={`${stats.totalChange > 0 ? '+' : ''}${formatNumber(stats.totalChange)} kg`} trend={stats.totalChange < 0 ? 'down' : stats.totalChange > 0 ? 'up' : 'neutral'} color="blue" compact />
-                                            <StatsCard title="Mitjana" value={`${formatNumber(stats.monthAvg)} kg`} subtitle="Últim mes" color="purple" compact />
-                                            <StatsCard title="Mínim" value={`${formatNumber(stats.min)} kg`} color="green" compact />
-                                            <StatsCard title="Màxim" value={`${formatNumber(stats.max)} kg`} color="red" compact />
-                                        </div>
-                                        <BmiSection data={data} currentBmi={stats.currentBmi!} />
-                                    </motion.div>
-                                )}
-
-                                {activeTab === 'charts' && (
-                                    <motion.div key="charts" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} className="space-y-4">
-                                        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-                                            <div className="flex items-center justify-between mb-4">
-                                                <h2 className="text-base font-bold text-gray-900 flex items-center gap-2"><TrendIcon /> Evolució</h2>
-                                                <select value={timeRange} onChange={(e) => setTimeRange(e.target.value as TimeRange)} className="bg-gray-100 border-none rounded-lg text-xs font-medium px-2 py-1 focus:ring-2 focus:ring-blue-500">
-                                                    <option value={TimeRange.WEEK2}>2 Setmanes</option>
-                                                    <option value={TimeRange.MONTH1}>1 Mes</option>
-                                                    <option value={TimeRange.MONTH3}>3 Mesos</option>
-                                                    <option value={TimeRange.MONTH6}>6 Mesos</option>
-                                                    <option value={TimeRange.YEAR1}>1 Any</option>
-                                                    <option value={TimeRange.YEAR2}>2 Anys</option>
-                                                    <option value={TimeRange.ALL}>Tot</option>
-                                                </select>
-                                            </div>
-                                            <WeightChart data={data} timeRange={timeRange} />
-                                        </div>
-                                        <Calendar data={data} />
-                                        <AdvancedAnalytics data={data} />
-                                    </motion.div>
-                                )}
-
-                                {activeTab === 'prediction' && (
-                                    <motion.div key="prediction" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
-                                        <PredictionSection data={data} />
-                                    </motion.div>
-                                )}
-
-                                {activeTab === 'table' && (
-                                    <motion.div key="table" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
-                                        <AggregatedStats data={data} onDelete={handleDeleteRecord} />
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="text-center py-20"><p className="text-gray-500">No s'han trobat dades vàlides al full de càlcul.</p></div>
-                )}
-            </main>
-
-            <nav className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-6 py-3 z-50 flex justify-between items-center shadow-[0_-4px_10px_rgba(0,0,0,0.05)]">
-                <button onClick={() => setActiveTab('summary')} className={`flex flex-col items-center gap-1 ${activeTab === 'summary' ? 'text-blue-600' : 'text-gray-400'}`}>
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" /></svg>
-                    <span className="text-[10px] font-medium">Resum</span>
-                </button>
-                <button onClick={() => setActiveTab('charts')} className={`flex flex-col items-center gap-1 ${activeTab === 'charts' ? 'text-blue-600' : 'text-gray-400'}`}>
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" /></svg>
-                    <span className="text-[10px] font-medium">Gràfics</span>
-                </button>
-                <button onClick={() => setActiveTab('prediction')} className={`flex flex-col items-center gap-1 ${activeTab === 'prediction' ? 'text-blue-600' : 'text-gray-400'}`}>
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" /></svg>
-                    <span className="text-[10px] font-medium">Predicció</span>
-                </button>
-                <button onClick={() => setActiveTab('table')} className={`flex flex-col items-center gap-1 ${activeTab === 'table' ? 'text-blue-600' : 'text-gray-400'}`}>
-                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
-                    <span className="text-[10px] font-medium">Taula</span>
-                </button>
-            </nav>
-
-            <motion.button whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }} onClick={() => setIsModalOpen(true)} className="fixed right-6 bottom-24 sm:bottom-8 w-14 h-14 bg-blue-600 text-white rounded-full shadow-2xl flex items-center justify-center z-50 hover:bg-blue-700 transition-colors">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M12 4v16m8-8H4" /></svg>
-            </motion.button>
-
-            <AddWeightModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSave={handleSaveRecord} />
-            <ConfirmModal isOpen={!!recordToDelete} title="Eliminar registre" message="Estàs segur que vols eliminar aquest registre de pes? Aquesta acció no es pot desfer." onConfirm={confirmDelete} onCancel={() => setRecordToDelete(null)} />
+  return (
+    <div className="min-h-screen bg-slate-50 pb-24 text-slate-800 sm:pb-10">
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm"><ScaleIcon /></div>
+            <div>
+              <h1 className="text-base font-bold tracking-tight text-slate-950 sm:text-lg">Seguiment de pes</h1>
+              <p className="hidden text-[11px] text-slate-400 sm:block">Espai personal de salut i tendències</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {usingDemoData && <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-700">Demo</span>}
+            <button
+              onClick={() => void loadData(true)}
+              disabled={syncing}
+              className="icon-button"
+              aria-label="Sincronitzar dades"
+              title="Sincronitzar dades"
+            >
+              <RefreshIcon spinning={syncing} />
+            </button>
+            <button
+              onClick={exportCsv}
+              disabled={filteredData.length === 0}
+              className="secondary-button hidden sm:inline-flex"
+              title={`Exportar ${filteredData.length} registres`}
+            >
+              <DownloadIcon /> Exportar CSV
+            </button>
+            <button onClick={() => setIsModalOpen(true)} className="primary-button hidden sm:inline-flex">
+              <PlusIcon /> Afegir registre
+            </button>
+          </div>
         </div>
-    );
+      </header>
+
+      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8">
+        {error && (
+          <div role="alert" className="mb-5 flex items-start justify-between gap-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            <span>{error}</span>
+            <button onClick={() => void loadData(true)} className="shrink-0 font-semibold underline underline-offset-2">Reintentar</button>
+          </div>
+        )}
+
+        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <p className="eyebrow">El teu progrés</p>
+            <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
+              {tabOptions.find(tab => tab.id === activeTab)?.label}
+            </h2>
+            <p className="mt-1 text-sm text-slate-500">
+              {filteredData.length} registres · {selectedRangeLabel.toLowerCase()}
+            </p>
+          </div>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+              Període
+              <select
+                value={timeRange}
+                onChange={event => setTimeRange(event.target.value as TimeRange)}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+              >
+                {rangeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+            {timeRange === TimeRange.CUSTOM && (
+              <div className="flex items-center gap-2">
+                <input aria-label="Data inicial" type="date" value={customStart} onChange={event => setCustomStart(event.target.value)} max={customEnd || undefined} className="date-input" />
+                <span className="text-slate-300">—</span>
+                <input aria-label="Data final" type="date" value={customEnd} onChange={event => setCustomEnd(event.target.value)} min={customStart || undefined} className="date-input" />
+              </div>
+            )}
+            <button onClick={exportCsv} disabled={filteredData.length === 0} className="secondary-button sm:hidden">
+              <DownloadIcon /> CSV
+            </button>
+          </div>
+        </div>
+
+        <nav className="mb-6 hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm sm:grid sm:grid-cols-4" aria-label="Seccions">
+          {tabOptions.map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => selectTab(tab.id)}
+              className={`flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition ${activeTab === tab.id ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}`}
+            >
+              <span className="h-4 w-4"><TabIcon tab={tab.id} /></span>{tab.label}
+            </button>
+          ))}
+        </nav>
+
+        {loading ? (
+          <LoadingView />
+        ) : !stats ? (
+          <div className="panel flex min-h-72 flex-col items-center justify-center p-8 text-center">
+            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400"><ChartIcon /></div>
+            <h3 className="font-bold text-slate-800">No hi ha registres en aquest període</h3>
+            <p className="mt-1 max-w-sm text-sm text-slate-500">Prova un rang més ampli o afegeix un nou registre.</p>
+          </div>
+        ) : (
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.18 }}
+            >
+              {activeTab === 'summary' && (
+                <div className="space-y-5">
+                  <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <StatsCard title="Pes final" value={`${formatNumber(stats.current)} kg`} subtitle={`${formatNumber(Math.abs(stats.change))} kg en el període`} trend={stats.change < 0 ? 'down' : stats.change > 0 ? 'up' : 'neutral'} color="blue" />
+                    <StatsCard title="Ritme setmanal" value={`${stats.weeklyRate > 0 ? '+' : ''}${formatNumber(stats.weeklyRate)} kg`} subtitle={`${formatNumber(stats.changePercent)}% acumulat`} trend={stats.weeklyRate < 0 ? 'down' : stats.weeklyRate > 0 ? 'up' : 'neutral'} color={stats.weeklyRate <= 0 ? 'green' : 'red'} />
+                    <StatsCard title="Mitjana" value={`${formatNumber(stats.average)} kg`} subtitle={`${stats.recordCount} registres`} color="purple" />
+                    <StatsCard title="Variabilitat" value={`${formatNumber(stats.volatility)} kg`} subtitle={`${formatNumber(stats.min)} – ${formatNumber(stats.max)} kg`} color="green" />
+                  </div>
+                  <section className="panel p-4 sm:p-6">
+                    <div className="mb-4 flex items-start justify-between gap-4">
+                      <div>
+                        <h3 className="section-title">Evolució del pes</h3>
+                        <p className="section-subtitle">Registre diari i tendència suavitzada.</p>
+                      </div>
+                      <span className="hidden rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-500 sm:inline">Últim: {formatNumber(stats.current)} kg</span>
+                    </div>
+                    <WeightChart data={filteredData} />
+                  </section>
+                  <div className="grid gap-5 xl:grid-cols-[1.45fr_1fr]">
+                    <BmiSection data={filteredData} currentBmi={stats.currentBmi} />
+                    <div className="panel p-5 sm:p-6">
+                      <p className="eyebrow">Lectura ràpida</p>
+                      <h3 className="mt-1 text-lg font-bold text-slate-900">Dades clau del període</h3>
+                      <div className="mt-5 grid grid-cols-2 gap-3">
+                        <MiniStat label="Mínim" value={`${formatNumber(stats.min)} kg`} />
+                        <MiniStat label="Màxim" value={`${formatNumber(stats.max)} kg`} />
+                        <MiniStat label="Canvi total" value={`${stats.change > 0 ? '+' : ''}${formatNumber(stats.change)} kg`} />
+                        <MiniStat label="Registres" value={String(stats.recordCount)} />
+                      </div>
+                      <p className="mt-5 text-xs leading-relaxed text-slate-400">Les xifres descriuen els teus registres; no substitueixen l’avaluació d’un professional sanitari.</p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'analysis' && (
+                <Suspense fallback={<SectionLoading />}>
+                  <AdvancedAnalytics data={filteredData} />
+                </Suspense>
+              )}
+
+              {activeTab === 'history' && (
+                <Suspense fallback={<SectionLoading />}>
+                  <div className="space-y-5">
+                    <Calendar data={filteredData} />
+                    <AggregatedStats data={filteredData} onDelete={date => setRecordToDelete(date)} />
+                  </div>
+                </Suspense>
+              )}
+
+              {activeTab === 'prediction' && (
+                <Suspense fallback={<SectionLoading />}>
+                  <PredictionSection data={filteredData} />
+                </Suspense>
+              )}
+            </motion.div>
+          </AnimatePresence>
+        )}
+      </main>
+
+      <nav className="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 border-t border-slate-200 bg-white/95 px-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] pt-2 backdrop-blur sm:hidden" aria-label="Navegació principal">
+        {tabOptions.map(tab => (
+          <button key={tab.id} onClick={() => selectTab(tab.id)} className={`flex flex-col items-center gap-1 rounded-lg py-1.5 ${activeTab === tab.id ? 'text-blue-600' : 'text-slate-400'}`}>
+            <span className="h-5 w-5"><TabIcon tab={tab.id} /></span>
+            <span className="text-[10px] font-semibold">{tab.label}</span>
+          </button>
+        ))}
+      </nav>
+
+      <button onClick={() => setIsModalOpen(true)} className="fixed bottom-[5.25rem] right-5 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-slate-900 text-white shadow-xl shadow-slate-900/20 transition active:scale-95 sm:hidden" aria-label="Afegir registre">
+        <PlusIcon />
+      </button>
+
+      <AnimatePresence>
+        {notice && (
+          <motion.div role="status" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-900 px-4 py-2 text-sm font-medium text-white shadow-xl sm:bottom-8">
+            {notice}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AddWeightModal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSave={handleSaveRecord} />
+      <ConfirmModal isOpen={recordToDelete !== null} title="Eliminar registre" message="S’eliminarà aquest registre del dispositiu. Aquesta acció no es pot desfer." onConfirm={() => void confirmDelete()} onCancel={() => setRecordToDelete(null)} />
+    </div>
+  );
 }
+
+function toInputDate(date: Date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+const MiniStat: React.FC<{ label: string; value: string }> = ({ label, value }) => (
+  <div className="rounded-xl bg-slate-50 px-4 py-3">
+    <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+    <p className="mt-1 text-lg font-bold text-slate-800">{value}</p>
+  </div>
+);
+
+const LoadingView = () => (
+  <div className="grid animate-pulse gap-4">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{[1, 2, 3, 4].map(id => <div key={id} className="h-28 rounded-xl bg-white" />)}</div>
+    <div className="h-[430px] rounded-xl bg-white" />
+  </div>
+);
+
+const SectionLoading = () => <div className="panel h-72 animate-pulse bg-white" />;
+
+const IconBase: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = 'h-full w-full' }) => <svg xmlns="http://www.w3.org/2000/svg" className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>{children}</svg>;
+const ScaleIcon = () => <IconBase><path strokeLinecap="round" strokeLinejoin="round" d="M12 3v17m-7 0h14M5 7h14M7 7l-4 9h8L7 7Zm10 0-4 9h8l-4-9Z" /></IconBase>;
+const ChartIcon = () => <IconBase><path strokeLinecap="round" strokeLinejoin="round" d="M4 19V5m0 14h16M8 15l3-4 3 2 5-7" /></IconBase>;
+const AnalysisIcon = () => <IconBase><path strokeLinecap="round" strokeLinejoin="round" d="M5 20V10m7 10V4m7 16v-7" /></IconBase>;
+const HistoryIcon = () => <IconBase><path strokeLinecap="round" strokeLinejoin="round" d="M4 12a8 8 0 1 0 2.3-5.7L4 8m0-4v4h4m4-1v5l3 2" /></IconBase>;
+const SparkIcon = () => <IconBase><path strokeLinecap="round" strokeLinejoin="round" d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Zm7 12 .8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z" /></IconBase>;
+const TabIcon: React.FC<{ tab: ActiveTab }> = ({ tab }) => {
+  if (tab === 'analysis') return <AnalysisIcon />;
+  if (tab === 'history') return <HistoryIcon />;
+  if (tab === 'prediction') return <SparkIcon />;
+  return <ChartIcon />;
+};
+const PlusIcon = () => <IconBase><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M12 5v14M5 12h14" /></IconBase>;
+const DownloadIcon = () => <IconBase><path strokeLinecap="round" strokeLinejoin="round" d="M12 3v12m-4-4 4 4 4-4M5 20h14" /></IconBase>;
+const RefreshIcon: React.FC<{ spinning: boolean }> = ({ spinning }) => <IconBase className={`h-full w-full ${spinning ? 'animate-spin' : ''}`}><path strokeLinecap="round" strokeLinejoin="round" d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></IconBase>;
 
 export default App;

@@ -29,6 +29,10 @@ const DistributionChart: React.FC<DistributionChartProps> = ({ data, period }) =
     }));
   }, [data, period]);
 
+  if (stats.length === 0) {
+    return <div className="flex h-64 items-center justify-center text-sm text-slate-400">No hi ha prou dades per calcular la distribució.</div>;
+  }
+
   const minWeight = Math.min(...stats.map(d => d.min));
   const maxWeight = Math.max(...stats.map(d => d.max));
   const domainMin = Math.floor(minWeight - 1);

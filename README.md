@@ -1,132 +1,63 @@
-# Weight-Tracker
+# Seguiment de pes
 
-Aplicación web para seguimiento personal del peso corporal: registrar, visualizar, analizar estabilidad y predecir tendencias.
+Aplicació web personal i minimalista per registrar pesos, explorar tendències i conservar una còpia local de les dades. La interfície, els informes i les dates són en català.
 
-## Resumen
+## Funcions
 
-- Propósito: llevar un registro simple y bonito del peso, mostrar tendencias y volatilidad, y ofrecer predicciones a corto/medio plazo.
-- Tech: React + TypeScript, Vite, Recharts.
+- Resum del període: pes final, canvi, ritme setmanal, mitjana, mínim, màxim i variabilitat.
+- Evolució amb registres diaris i mitjanes mòbils de 3, 7, 14 o 30 dies.
+- Filtre global per períodes predefinits o dates personalitzades.
+- Distribució per setmana, quinzena, mes o trimestre.
+- Boxplot per dia de la setmana per comparar pujades, baixades i distribucions.
+- IMC i calendari mensual, setmanal i anual.
+- Historial agrupat, ordenable i amb eliminació de registres.
+- Previsió amb diversos models i interval estimat.
+- Exportació CSV del període visible, compatible amb fulls de càlcul (separador `;` i decimals catalans).
+- PWA bàsica i ús local sense comptes.
 
-## Archivos clave
+## Desenvolupament
 
-- Entrada: [App.tsx](App.tsx)
-- Gráficas: [components/WeightChart.tsx](components/WeightChart.tsx), [components/DistributionChart.tsx](components/DistributionChart.tsx)
-- Predicciones: [components/PredictionSection.tsx](components/PredictionSection.tsx) y [utils/predictionUtils.ts](utils/predictionUtils.ts)
-- Calendario: [components/Calendar.tsx](components/Calendar.tsx)
-- Agrupados y estadísticas: [utils/statsUtils.ts](utils/statsUtils.ts)
-- Servicio de datos: [services/dataService.ts](services/dataService.ts)
-
-## Características implementadas
-
-- Registro y eliminación de pesos.
-- Vista principal con cards de resumen y gráfica de evolución.
-- Suavizado configurable (MA3 por defecto ahora).
-- Calendario con vistas semanal/mensual/anual y coloreado por valor (ramp global HSL, sensibilidad ajustada).
-- Distribución y volatilidad con agrupado por semana/15 días/mes/trimestre.
-- Motor de predicción con varios modelos y ensemble (media).
-
-## Cómo ejecutar (desarrollo)
-
-1. Instalar dependencias:
+Requisits: Node.js 20 o superior.
 
 ```bash
 npm install
-```
-
-1. Levantar servidor de desarrollo:
-
-```bash
 npm run dev
 ```
 
-1. Crear build de producción:
+El servidor local arrenca a `http://localhost:3000`.
+
+### Validació i producció
 
 ```bash
+npm run lint
 npm run build
+npm run preview
 ```
 
-## Notas rápidas
+## Arquitectura
 
-- Si el servicio de datos falla, la app usa datos de demostración.
-- Fechas: `WeightRecord.date` se maneja como `Date`.
+- `App.tsx`: estat de pantalla, càrrega, filtre temporal global i navegació.
+- `components/`: visualitzacions i controls reutilitzables. Les seccions més pesades es carreguen amb `React.lazy`.
+- `utils/statsUtils.ts`: filtres, agrupacions, estadístiques i mitjanes mòbils. Els càlculs principalment són d’una sola passada.
+- `utils/exportUtils.ts`: serialització i descàrrega CSV.
+- `services/dataService.ts`: sincronització del full publicat, validació bàsica i persistència en `localStorage`.
+- `utils/predictionUtils.ts`: models de tendència i previsió.
+- `public/sw.js`: cache PWA amb actualització per versió.
 
-## Lista extensa de TODOs (priorizada por bloques)
+## Dades i privadesa
 
-Core y datos
+Els registres locals es guarden al navegador amb la clau `localWeightData`. Si la font remota no està disponible, la darrera còpia local continua sent utilitzable. En una càrrega inicial sense cap dada, es mostren dades de demostració clarament identificades.
 
-- [ ] Onboarding para usuarios nuevos (explicar suavizados, predicciones y calendar view).
-- [ ] Multi-perfil / cuentas.
-- [ ] Exportar/importar CSV y compatibilidad con Apple Health / Google Fit.
-- [ ] Validaciones y manejo de duplicados y fechas futuras.
-- [ ] Auditoría / historial de cambios y deshacer eliminaciones.
+L’exportació CSV genera una còpia local; no envia cap dada a un servei addicional.
 
-Visual y UX
+## Decisions tècniques
 
-- [ ] Modo oscuro completo y pruebas de contraste.
-- [ ] Mejorar accesibilidad (ARIA, lectores de pantalla, teclas rápidas).
-- [ ] Tooltip enriquecido: comparación con mismo día de la semana anterior.
-- [ ] Sparkline por día en calendario cuando existan múltiples registros.
-- [ ] Transiciones suaves al cambiar periodos y animaciones de datos.
+- La interfície mostra una sola secció alhora per reduir càlculs, listeners i nodes del DOM.
+- Les dades de gràfiques es filtren una vegada a `App` i es comparteixen entre components.
+- Els gràfics llargs se submostren visualment sense alterar les dades originals ni l’exportació.
+- Tailwind es compila durant el build; no s’utilitza un runtime CDN.
+- Les dades de l’estat no són consell mèdic.
 
-Calendario
+## Treball futur
 
-- [ ] Paletas para daltónicos y temas alternativos.
-- [ ] Seleccionar rango de fechas en el calendario para filtrar `timeRange` global.
-- [ ] Indicar tendencia local en cada celda (pequeña flecha/regresión local).
-- [ ] Soporte para múltiples registros por día (mostrar promedio/último/max).
-- [ ] Importación CSV con mapeo a celdas de calendario.
-
-Predicción y Machine Learning
-
-- [ ] Normalización y limpieza: rellenado de huecos y detección de outliers.
-- [ ] Cross-validation y métricas (MAE, RMSE) para comparar modelos.
-- [ ] Implementar ARIMA/SARIMA (o usar WebAssembly para modelos más complejos).
-- [ ] Implementar ensemble ponderado por rendimiento histórico.
-- [ ] Guardar parámetros de modelos en `localStorage` y export/import.
-- [ ] Visualizar incertidumbre con percentiles/intervalos confiables.
-
-Rendimiento
-
-- [ ] Optimizar agrupados y moving averages para datasets grandes.
-- [ ] Calculos en Web Workers y más memoización.
-- [ ] Code-splitting para módulos pesados.
-
-Tests y CI
-
-- [ ] Tests unitarios para `predictionUtils` y `statsUtils`.
-- [ ] Tests E2E con Playwright (flujo añadir/eliminar, charts).
-- [ ] GitHub Actions con lint/build/test en PRs.
-
-Internacionalización y preferencias
-
-- [ ] i18n con detección de locale y override por usuario.
-- [ ] Persistir preferencias (tema, modelo por defecto, periodo por defecto).
-
-Seguridad y privacidad
-
-- [ ] Mejor manejo de credenciales y tokens si hay backend.
-- [ ] Política de privacidad y herramientas para exportar/borrar datos (GDPR-ready).
-
-Ideas avanzadas
-
-- [ ] Notificaciones para recordar pesajes.
-- [ ] Insights automáticos con IA (mensajes breves y accionables).
-- [ ] Integración con Google Calendar y metas compartidas.
-- [ ] PWA: instalación, offline y sincronización.
-- [ ] Histórico de objetivos y comparativas.
-
-Infra y deployment
-
-- [ ] Dockerfile y pipeline para despliegue en Vercel/Netlify.
-- [ ] Backups y migrations si se añade backend.
-
-Prioridad sugerida (próximos pasos)
-
-1. Tests para `predictionUtils` y `statsUtils`.
-2. Onboarding y mejoras de export/import CSV.
-3. PWA baseline y Dockerfile si se desea desplegar.
-
----
-Archivo actualizado: [README.md](README.md)
-
-Si prefieres que lo traduzca íntegramente al catalán, añada capturas de pantalla o genere tests/CI, dime cuál es la prioridad y lo hago.
+La proposta detallada i prioritzada és a [FUTURE_WORK.md](FUTURE_WORK.md).
