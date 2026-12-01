@@ -13,7 +13,7 @@ Aplicació web personal i minimalista per registrar pesos, explorar tendències 
 - Histograma de fluctuació diària amb amplada d'interval configurable.
 - IMC i calendari mensual, setmanal i anual.
 - Historial agrupat, ordenable i amb eliminació de registres.
-- Previsió amb diversos models i interval estimat.
+- Previsió amb quatre models, comparativa, horitzons de 30, 60 o 90 dies i estimacions intermèdies. El rang entre models no és un interval de confiança.
 - Exportació CSV del període visible, compatible amb fulls de càlcul (separador `;` i decimals catalans).
 - PWA bàsica i ús local sense comptes.
 
@@ -59,6 +59,7 @@ L’exportació CSV genera una còpia local; no envia cap dada a un servei addic
 - Els gràfics llargs se submostren visualment sense alterar les dades originals ni l’exportació.
 - Tailwind es compila durant el build; no s’utilitza un runtime CDN.
 - Les dades de l’estat no són consell mèdic.
+- Les previsions parteixen de l'últim registre del període seleccionat i fan servir els registres disponibles dels 90 dies anteriors. Són extrapolacions orientatives, no garanties.
 
 ## Treball futur
 

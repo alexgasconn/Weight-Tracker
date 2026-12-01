@@ -145,16 +145,27 @@ function App() {
   return (
     <div className="min-h-screen bg-slate-50 pb-24 text-slate-800 sm:pb-10">
       <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/90 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex min-h-16 max-w-7xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-900 text-white shadow-sm"><ScaleIcon /></div>
             <div>
               <h1 className="text-base font-bold tracking-tight text-slate-950 sm:text-lg">Seguiment de pes</h1>
               <p className="hidden text-[11px] text-slate-400 sm:block">Espai personal de salut i tendències</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {usingDemoData && <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-700">Demo</span>}
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+              <span className="hidden lg:inline">Període</span>
+              <select
+                aria-label="Període"
+                value={timeRange}
+                onChange={event => setTimeRange(event.target.value as TimeRange)}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
+              >
+                {rangeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
             <button
               onClick={() => void loadData(true)}
               disabled={syncing}
@@ -167,16 +178,24 @@ function App() {
             <button
               onClick={exportCsv}
               disabled={filteredData.length === 0}
-              className="secondary-button hidden sm:inline-flex"
+              className="secondary-button inline-flex"
               title={`Exportar ${filteredData.length} registres`}
+              aria-label="Exportar CSV"
             >
-              <DownloadIcon /> Exportar CSV
+              <DownloadIcon /> <span className="hidden sm:inline">Exportar CSV</span>
             </button>
             <button onClick={() => setIsModalOpen(true)} className="primary-button hidden sm:inline-flex">
               <PlusIcon /> Afegir registre
             </button>
           </div>
         </div>
+        {timeRange === TimeRange.CUSTOM && (
+          <div className="mx-auto flex max-w-7xl items-center gap-2 px-4 pb-3 sm:justify-end sm:px-6 lg:px-8">
+            <input aria-label="Data inicial" type="date" value={customStart} onChange={event => setCustomStart(event.target.value)} max={customEnd || undefined} className="date-input" />
+            <span className="text-slate-300">—</span>
+            <input aria-label="Data final" type="date" value={customEnd} onChange={event => setCustomEnd(event.target.value)} min={customStart || undefined} className="date-input" />
+          </div>
+        )}
       </header>
 
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-8 lg:px-8">
@@ -196,28 +215,6 @@ function App() {
             <p className="mt-1 text-sm text-slate-500">
               {filteredData.length} registres · {selectedRangeLabel.toLowerCase()}
             </p>
-          </div>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-              Període
-              <select
-                value={timeRange}
-                onChange={event => setTimeRange(event.target.value as TimeRange)}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 outline-none transition focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-              >
-                {rangeOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-              </select>
-            </label>
-            {timeRange === TimeRange.CUSTOM && (
-              <div className="flex items-center gap-2">
-                <input aria-label="Data inicial" type="date" value={customStart} onChange={event => setCustomStart(event.target.value)} max={customEnd || undefined} className="date-input" />
-                <span className="text-slate-300">—</span>
-                <input aria-label="Data final" type="date" value={customEnd} onChange={event => setCustomEnd(event.target.value)} min={customStart || undefined} className="date-input" />
-              </div>
-            )}
-            <button onClick={exportCsv} disabled={filteredData.length === 0} className="secondary-button sm:hidden">
-              <DownloadIcon /> CSV
-            </button>
           </div>
         </div>
 

@@ -14,7 +14,7 @@ export interface PredictionResult {
   points: PredictionPoint[];
   dailyChange: number; // Slope
   predictedWeight30Days: number;
-  rSquared: number; // Confidence/Consistency score (0 to 1)
+  rSquared: number | null; // Linear fit; undefined for constant observations
   nextMilestone: { weight: number; date: Date } | null;
 }
 
@@ -29,10 +29,6 @@ export interface PredictionResultV2 extends PredictionResult {
   ensemblePoints: PredictionPoint[];
 }
 
-/**
- * Calculates a linear regression forecast based on the last N days of data.
- * Includes standard error for confidence intervals.
- */
 export interface PredictionOptions {
   alpha?: number; // for exponential smoothing
   maWindow?: number; // moving average window
@@ -52,14 +48,13 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
 
   // 2. Prepare X (Time) and Y (Weight)
   // X is normalized to days since cutoff to keep numbers smaller
-  const xValues = recentData.map(d => (d.date.getTime() - cutoffDate.getTime()) / (1000 * 60 * 60 * 24));
+  const calendarDay = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / (1000 * 60 * 60 * 24);
+  const xValues = recentData.map(d => calendarDay(d.date) - calendarDay(cutoffDate));
   const yValues = recentData.map(d => d.weight);
+  if (new Set(xValues).size < 2) return null;
 
   const n = xValues.length;
-  const sumX = xValues.reduce((a, b) => a + b, 0);
   const sumY = yValues.reduce((a, b) => a + b, 0);
-  const sumXY = xValues.reduce((sum, x, i) => sum + x * yValues[i], 0);
-  const sumXX = xValues.reduce((sum, x) => sum + x * x, 0);
 
   // 3. Calculate Slope (m) and Intercept (b) -> y = mx + b
   // Helper: linear fit
@@ -69,14 +64,20 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
     const sy = ys.reduce((a, b) => a + b, 0);
     const sxy = xs.reduce((sum, x, i) => sum + x * ys[i], 0);
     const sxx = xs.reduce((sum, x) => sum + x * x, 0);
-    const slopeL = (m * sxy - sx * sy) / (m * sxx - sx * sx || 1);
+    const denominator = m * sxx - sx * sx;
+    const slopeL = denominator === 0 ? 0 : (m * sxy - sx * sy) / denominator;
     const interceptL = (sy - slopeL * sx) / m;
     return { slope: slopeL, intercept: interceptL };
   };
 
   // Helper: predict series for indices (both historical and future)
-  const msPerDay = 1000 * 60 * 60 * 24;
-  const lastRealDayIndex = (lastDate.getTime() - cutoffDate.getTime()) / msPerDay;
+  const lastRealDayIndex = calendarDay(lastDate) - calendarDay(cutoffDate);
+  const dateForIndex = (i: number) => {
+    if (i < recentData.length) return recentData[i].date;
+    const date = new Date(lastDate);
+    date.setDate(date.getDate() + i - recentData.length + 1);
+    return date;
+  };
   const indices: number[] = [];
   // historical indices for recentData
   for (let i = 0; i < xValues.length; i++) indices.push(xValues[i]);
@@ -92,7 +93,7 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
   const lrPoints: PredictionPoint[] = [];
   indices.forEach((idx, i) => {
     const isFuture = idx > lastRealDayIndex;
-    const date = isFuture ? new Date(lastDate.getTime() + (i - xValues.length + 1) * msPerDay) : recentData[i].date;
+    const date = dateForIndex(i);
     const weight = isFuture ? null : recentData[i]?.weight ?? null;
     lrPoints.push({ date, dateStr: date.toLocaleDateString('ca-ES'), weight, predicted: lrPred[i], lowerBound: lrPred[i], upperBound: lrPred[i], isFuture });
   });
@@ -111,7 +112,7 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
   const sesPoints: PredictionPoint[] = [];
   indices.forEach((idx, i) => {
     const isFuture = idx > lastRealDayIndex;
-    const date = isFuture ? new Date(lastDate.getTime() + (i - xValues.length + 1) * msPerDay) : recentData[i].date;
+    const date = dateForIndex(i);
     const weight = isFuture ? null : recentData[i]?.weight ?? null;
     sesPoints.push({ date, dateStr: date.toLocaleDateString('ca-ES'), weight, predicted: sesPred[i], lowerBound: sesPred[i], upperBound: sesPred[i], isFuture });
   });
@@ -131,7 +132,7 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
   const maPoints: PredictionPoint[] = [];
   indices.forEach((idx, i) => {
     const isFuture = idx > lastRealDayIndex;
-    const date = isFuture ? new Date(lastDate.getTime() + (i - xValues.length + 1) * msPerDay) : recentData[i].date;
+    const date = dateForIndex(i);
     const weight = isFuture ? null : recentData[i]?.weight ?? null;
     maPoints.push({ date, dateStr: date.toLocaleDateString('ca-ES'), weight, predicted: maPred[i], lowerBound: maPred[i], upperBound: maPred[i], isFuture });
   });
@@ -140,15 +141,18 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
   // 4) TimeForest - bootstrap ensemble of linear regressions
   const ensembles: number[][] = [];
   const forestSize = typeof options.forestSize === 'number' ? Math.max(1, Math.floor(options.forestSize)) : 30;
+  // Keep the bootstrap stable when the same data and settings are rendered again.
+  let seed = 123456789;
   for (let t = 0; t < forestSize; t++) {
     const sampleX: number[] = [];
     const sampleY: number[] = [];
     for (let sIdx = 0; sIdx < xValues.length; sIdx++) {
-      const pick = Math.floor(Math.random() * xValues.length);
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const pick = Math.floor((seed / 0x100000000) * xValues.length);
       sampleX.push(xValues[pick]);
       sampleY.push(yValues[pick]);
     }
-    const f = fitLinear(sampleX, sampleY);
+    const f = new Set(sampleX).size > 1 ? fitLinear(sampleX, sampleY) : lr;
     const preds = indices.map(idx => f.slope * idx + f.intercept);
     ensembles.push(preds);
   }
@@ -160,7 +164,7 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
   const tfPoints: PredictionPoint[] = [];
   indices.forEach((idx, i) => {
     const isFuture = idx > lastRealDayIndex;
-    const date = isFuture ? new Date(lastDate.getTime() + (i - xValues.length + 1) * msPerDay) : recentData[i].date;
+    const date = dateForIndex(i);
     const weight = isFuture ? null : recentData[i]?.weight ?? null;
     // use std deviation across ensemble for bounds
     const vals = ensembles.map(e => e[i]);
@@ -204,7 +208,7 @@ export const calculatePrediction = (data: WeightRecord[], lookbackDays: number =
   const residuals = xValues.map((x, i) => Math.pow(yValues[i] - (lr.slope * x + lr.intercept), 2));
   const sumSquaredResiduals = residuals.reduce((a, b) => a + b, 0);
   const totalSumSquares = yValues.reduce((sum, y) => sum + Math.pow(y - meanY, 2), 0);
-  const rSquared = 1 - (sumSquaredResiduals / totalSumSquares);
+  const rSquared = totalSumSquares === 0 ? null : Math.max(0, Math.min(1, 1 - sumSquaredResiduals / totalSumSquares));
 
   // Build points for compatibility (use ensemblePoints)
   const points: PredictionPoint[] = ensemblePoints;

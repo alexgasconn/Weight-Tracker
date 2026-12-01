@@ -1,16 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import {
-  ComposedChart,
-  Line,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  ReferenceLine,
-  ReferenceDot
-} from 'recharts';
+import React, { useEffect, useMemo, useState } from 'react';
+import { CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { WeightRecord } from '../types';
 import { calculatePrediction } from '../utils/predictionUtils';
 import { formatNumber } from '../utils/formatUtils';
@@ -19,273 +8,194 @@ interface PredictionSectionProps {
   data: WeightRecord[];
 }
 
+const modelLabels: Record<string, string> = {
+  Ensemble: 'Mitjana dels models',
+  'Linear Regression': 'Tendència lineal',
+  'Exp Smoothing': 'Suavització exponencial',
+  'Moving Avg (7d)': 'Mitjana mòbil',
+  TimeForest: 'Conjunt de tendències'
+};
+
+const dateLabel = (date: Date) => date.toLocaleDateString('ca-ES', { day: 'numeric', month: 'short', year: 'numeric' });
+const signed = (value: number) => `${value > 0 ? '+' : ''}${formatNumber(value)}`;
+
 const PredictionSection: React.FC<PredictionSectionProps> = ({ data }) => {
-  const [forecastDays, setForecastDays] = useState<number>(30);
-  const [alpha, setAlpha] = useState<number>(0.2);
-  const [maWindow, setMaWindow] = useState<number>(7);
-  const [forestSize, setForestSize] = useState<number>(30);
-  const [defaultModel, setDefaultModel] = useState<string | null>(null);
-  // single selected model for display: 'Ensemble' or model name
-  const [selectedModel, setSelectedModel] = useState<string>('Ensemble');
+  const [forecastDays, setForecastDays] = useState(30);
+  const [alpha, setAlpha] = useState(0.2);
+  const [maWindow, setMaWindow] = useState(7);
+  const [forestSize, setForestSize] = useState(30);
+  const [selectedModel, setSelectedModel] = useState('Ensemble');
+  const prediction = useMemo(
+    () => calculatePrediction(data, 90, forecastDays, { alpha, maWindow, forestSize }),
+    [data, forecastDays, alpha, maWindow, forestSize]
+  );
 
-  const prediction = useMemo(() => calculatePrediction(data, 90, forecastDays, { alpha, maWindow, forestSize }), [data, forecastDays, alpha, maWindow, forestSize]);
-
-  // Load preferred default model from localStorage
-  React.useEffect(() => {
+  useEffect(() => {
     try {
       const stored = localStorage.getItem('preferredPredictionModel');
-      if (stored) setDefaultModel(stored);
-    } catch (e) {
-      // ignore
+      if (stored && modelLabels[stored]) setSelectedModel(stored);
+    } catch (error) {
+      console.warn('No s’ha pogut llegir el model de previsió preferit.', error);
     }
   }, []);
 
-  // initialize selected model from stored preference
-  React.useEffect(() => {
-    if (defaultModel) setSelectedModel(defaultModel);
-  }, [defaultModel]);
-
-  if (!prediction) return null;
-
-  const { points, dailyChange, predictedWeight30Days, nextMilestone, models } = prediction as any;
-
-  // Build processed points to allow separate styling for past/future segments
-
-  const processed = useMemo(() => {
-    if (!points) return [];
-
-    return points.map((p: any, idx: number) => {
-      const entry: any = {
-        ...p,
-        predictedPast: p.isFuture ? null : p.predicted,
-        predictedFuture: p.isFuture ? p.predicted : null,
-        upperFuture: p.isFuture ? p.upperBound : null,
-        lowerFuture: p.isFuture ? p.lowerBound : null
-      };
-
-      // attach per-model predicted fields
-      if (models) {
-        models.forEach((m: any) => {
-          const key = `model_${m.name.replace(/\s+/g, '_')}`;
-          entry[key] = m.points[idx]?.predicted ?? null;
-        });
-      }
-
-      return entry;
-    });
-  }, [points, models]);
-
-  // Domain calculation
-  const allValues = points.flatMap(p => [p.weight, p.upperBound, p.lowerBound].filter(v => v !== null) as number[]);
-  const minVal = Math.floor(Math.min(...allValues) - 0.5);
-  const maxVal = Math.ceil(Math.max(...allValues) + 0.5);
-
-  // Determine displayed projection depending on selectedModel
-  let displayedProjection = predictedWeight30Days;
-  if (selectedModel && models && selectedModel !== 'Ensemble') {
-    const sel = models.find((m: any) => m.name === selectedModel);
-    if (sel) {
-      const last = sel.points[sel.points.length - 1];
-      if (last) displayedProjection = last.predicted;
+  const selectModel = (model: string) => {
+    setSelectedModel(model);
+    try {
+      localStorage.setItem('preferredPredictionModel', model);
+    } catch (error) {
+      console.warn('No s’ha pogut desar el model de previsió preferit.', error);
     }
-  }
-
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      const p = payload[0].payload;
-      return (
-        <div className="bg-white p-3 border border-purple-100 shadow-xl rounded-lg text-sm z-50">
-          <p className="font-bold text-gray-800 mb-2">
-            {new Date(p.date).toLocaleDateString('ca-ES', { weekday: 'long', day: 'numeric', month: 'long' })}
-          </p>
-
-          {p.weight !== null && (
-            <div className="flex justify-between gap-4 mb-1">
-              <span className="text-gray-500">Pes Real:</span>
-              <span className="font-bold text-gray-800">{formatNumber(p.weight)} kg</span>
-            </div>
-          )}
-
-          <div className="flex justify-between gap-4">
-            <span className={`font-bold ${p.isFuture ? 'text-purple-600' : 'text-blue-600'}`}>
-              {p.isFuture ? 'Predicció:' : 'Tendència:'}
-            </span>
-            <span className="font-mono font-bold">{formatNumber(p.predicted)} kg</span>
-          </div>
-
-          {p.isFuture && (
-            <div className="text-xs text-gray-400 mt-2 pt-2 border-t border-gray-100">
-              Marge probable: {formatNumber(p.lowerBound)} - {formatNumber(p.upperBound)} kg
-            </div>
-          )}
-        </div>
-      );
-    }
-    return null;
   };
 
-  const trendColor = dailyChange < 0 ? 'text-emerald-600' : dailyChange > 0 ? 'text-rose-600' : 'text-gray-600';
-  const trendIcon = dailyChange < 0 ? '↘' : dailyChange > 0 ? '↗' : '→';
+  if (!prediction) {
+    return (
+      <div className="panel p-8 text-center">
+        <h3 className="section-title">Encara no podem calcular una previsió</h3>
+        <p className="mt-2 text-sm text-slate-500">Calen almenys 5 registres en el període seleccionat, amb 3 dels últims 90 dies i dates diferents. Amplia el període o afegeix registres.</p>
+      </div>
+    );
+  }
+
+  const { models, points, dailyChange, rSquared } = prediction;
+  const selectedPoints = selectedModel === 'Ensemble' ? points : models.find(model => model.name === selectedModel)?.points ?? points;
+  const historicalCount = points.filter(point => !point.isFuture).length;
+  const lastRecord = data[data.length - 1];
+  const projection = selectedPoints[selectedPoints.length - 1];
+  const modelEndValues = models.map(model => model.points[model.points.length - 1].predicted);
+  const minModel = Math.min(...modelEndValues);
+  const maxModel = Math.max(...modelEndValues);
+  const chartData = selectedPoints.map((point, index) => ({
+    ...point,
+    date: point.date.getTime(),
+    historical: point.isFuture ? null : point.predicted,
+    future: point.isFuture || index === historicalCount - 1 ? point.predicted : null
+  }));
+  const chartValues = chartData.flatMap(point => point.weight === null ? [point.predicted] : [point.weight, point.predicted]);
+  const chartDomain = [Math.floor(Math.min(...chartValues) - 0.5), Math.ceil(Math.max(...chartValues) + 0.5)];
+  const checkpoints = [7, 14, 30, 60, 90].filter(day => day <= forecastDays);
 
   return (
-    <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-      <div className="bg-purple-50/50 border-b border-purple-100 px-6 py-4 flex justify-between items-center">
-        <div>
-          <div className="flex items-center gap-3">
-            <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-purple-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
-              </svg>
-              Predicció Intel·ligent ({forecastDays} dies)
-            </h3>
-            <div className="bg-gray-50 rounded-md px-2 py-1">
-              <span className="text-xs text-gray-500">Horitzó:</span>
-              {[30, 60, 90].map(h => (
-                <button key={h} onClick={() => setForecastDays(h)} className={`ml-2 text-xs px-2 py-1 rounded ${forecastDays === h ? 'bg-purple-600 text-white' : 'bg-white text-gray-600 border'} `}>{h}d</button>
-              ))}
-            </div>
-            <div className="ml-4 inline-flex items-center gap-2">
-              <label className="text-xs text-gray-500 mr-2">Model:</label>
-              {/* Single-selection buttons */}
-              <button title="General = mitjana de les prediccions dels models" onClick={() => { setSelectedModel('Ensemble'); try { localStorage.setItem('preferredPredictionModel', 'Ensemble'); } catch { } }} className={`text-xs px-2 py-1 rounded ${selectedModel === 'Ensemble' ? 'bg-purple-600 text-white' : 'bg-white text-gray-600 border'}`}>General (mitjana)</button>
-              {models && models.map((m: any) => (
-                <button key={m.name} onClick={() => { setSelectedModel(m.name); try { localStorage.setItem('preferredPredictionModel', m.name); } catch { } }} className={`text-xs px-2 py-1 rounded ${selectedModel === m.name ? 'bg-purple-600 text-white' : 'bg-white text-gray-600 border'}`} style={{ borderColor: '#eee' }}>{m.name}</button>
-              ))}
-            </div>
-
-            <div className="ml-4 flex items-center gap-3">
-              <div className="text-xs text-gray-500">Paràmetre:</div>
-              {/* Show only the relevant parameter for the selected model */}
-              {selectedModel.toLowerCase().includes('exp') && (
-                <div className="flex items-center gap-2">
-                  <label className="text-[11px] text-gray-600">α</label>
-                  <input type="range" min="0.01" max="1" step="0.01" value={alpha} onChange={(e) => setAlpha(parseFloat(e.target.value))} className="w-24" />
-                  <span className="text-xs w-10 text-right">{alpha.toFixed(2)}</span>
-                </div>
-              )}
-              {selectedModel.toLowerCase().includes('moving') && (
-                <div className="flex items-center gap-2">
-                  <label className="text-[11px] text-gray-600">MA</label>
-                  <input type="number" min={1} max={30} value={maWindow} onChange={(e) => setMaWindow(Math.max(1, parseInt(e.target.value || '1')))} className="w-16 text-xs p-1 border rounded" />
-                </div>
-              )}
-              {selectedModel.toLowerCase().includes('timeforest') && (
-                <div className="flex items-center gap-2">
-                  <label className="text-[11px] text-gray-600">Forest</label>
-                  <input type="number" min={1} max={200} value={forestSize} onChange={(e) => setForestSize(Math.max(1, parseInt(e.target.value || '1')))} className="w-16 text-xs p-1 border rounded" />
-                </div>
-              )}
-            </div>
-          </div>
-          <p className="text-xs text-gray-500 mt-0.5">Basada en la tendència dels últims 90 dies</p>
-        </div>
-      </div>
-
-      {/* removed separate default selector - selection is handled by the model buttons above */}
-
-      <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-gray-100">
-        {/* Stats Column */}
-        <div className="p-6 space-y-6 flex flex-col justify-center">
-          <div className="bg-purple-50 rounded-xl p-4 border border-purple-100">
-            <span className="text-xs font-bold uppercase text-purple-800 opacity-60">Projecció a {forecastDays} dies</span>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-3xl font-bold text-purple-700">{formatNumber(displayedProjection)}</span>
-              <span className="text-sm font-medium text-purple-600">kg</span>
-            </div>
-            <div className="text-xs text-purple-600/80 mt-1">
-              Si mantens els hàbits actuals
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
+    <div className="space-y-5">
+      <section className="panel overflow-hidden">
+        <div className="border-b border-purple-100 bg-purple-50/60 p-5 sm:p-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <span className="text-xs text-gray-400 block mb-1">Ritme Actual</span>
-              <span className={`text-lg font-bold ${trendColor}`}>
-                {trendIcon} {formatNumber(Math.abs(dailyChange * 7))} <span className="text-xs font-normal text-gray-500">kg/setmana</span>
-              </span>
+              <p className="eyebrow text-purple-600">Una mirada endavant</p>
+              <h3 className="mt-1 text-xl font-bold tracking-tight text-slate-950">Previsió de pes</h3>
+              <p className="mt-1 text-sm text-slate-500">Estimacions a partir de {historicalCount} registres dels últims 90 dies del període seleccionat.</p>
             </div>
             <div>
-              <span className="text-xs text-gray-400 block mb-1">Pròxim Objectiu</span>
-              {nextMilestone ? (
-                <div>
-                  <span className="text-lg font-bold text-gray-800">{nextMilestone.weight} kg</span>
-                  <span className="text-xs block text-gray-500">~ {new Date(nextMilestone.date).toLocaleDateString('ca-ES', { day: 'numeric', month: 'short' })}</span>
-                </div>
-              ) : (
-                <span className="text-sm text-gray-400 italic">Estable</span>
-              )}
+              <p className="mb-1.5 text-xs font-semibold text-slate-500">Horitzó des de l’últim registre</p>
+              <div className="segmented-control" aria-label="Horitzó de previsió">
+                {[30, 60, 90].map(days => (
+                  <button key={days} type="button" aria-pressed={forecastDays === days} onClick={() => setForecastDays(days)} className={forecastDays === days ? 'is-active' : ''}>{days} dies</button>
+                ))}
+              </div>
             </div>
           </div>
         </div>
 
-        {/* Chart Column */}
-        <div className="p-4 md:col-span-2 h-[320px]">
-          <ResponsiveContainer width="100%" height="100%">
-            <ComposedChart data={processed} margin={{ top: 20, right: 30, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="predictionArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#a855f7" stopOpacity={0.1} />
-                  <stop offset="95%" stopColor="#a855f7" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" />
-              <XAxis
-                dataKey="date"
-                tickFormatter={(date) => new Date(date).toLocaleDateString('ca-ES', { day: '2-digit', month: '2-digit' })}
-                stroke="#9ca3af"
-                tick={{ fontSize: 11 }}
-                minTickGap={30}
-              />
-              <YAxis
-                domain={[minVal, maxVal]}
-                stroke="#9ca3af"
-                tick={{ fontSize: 11 }}
-                unit="kg"
-                width={40}
-              />
-              <Tooltip content={<CustomTooltip />} />
+        <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-[250px_1fr]">
+          <div className="space-y-3">
+            <div className="rounded-xl border border-purple-100 bg-purple-50 p-4">
+              <p className="text-xs font-bold uppercase tracking-wide text-purple-700">A {forecastDays} dies · {dateLabel(projection.date)}</p>
+              <p className="mt-2 text-3xl font-bold text-purple-800">{formatNumber(projection.predicted)} <span className="text-sm font-medium">kg</span></p>
+              <p className="mt-1 text-xs text-purple-700">{signed(projection.predicted - lastRecord.weight)} kg respecte a l’últim registre</p>
+              <p className="mt-3 border-t border-purple-200 pt-2 text-xs text-purple-700">{modelLabels[selectedModel]}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+              <Metric label="Últim registre" value={`${formatNumber(lastRecord.weight)} kg`} detail={dateLabel(lastRecord.date)} />
+              <Metric label="Ritme lineal recent" value={`${signed(dailyChange * 7)} kg/setmana`} detail="Tendència dels registres" />
+              <Metric label="Ajust lineal (R²)" value={rSquared === null ? 'No disponible' : `${formatNumber(rSquared * 100)} %`} detail="No és una probabilitat" />
+              <Metric label="Models a l’horitzó" value={`${formatNumber(minModel)} – ${formatNumber(maxModel)} kg`} detail="Rang entre models, no de confiança" />
+            </div>
+          </div>
 
-              {/* Reference line for current weight */}
-              <ReferenceLine y={data[data.length - 1]?.weight} stroke="#d8b4fe" strokeDasharray="3 3" />
-
-              {/* Small shaded area for predicted trend */}
-              <Area dataKey="predicted" stroke="none" fill="url(#predictionArea)" fillOpacity={1} />
-
-              {/* Upper / Lower bounds for future (light dashed lines) */}
-              <Line type="monotone" dataKey="upperFuture" stroke="#d8b4fe" strokeWidth={1} strokeDasharray="3 3" dot={false} name="Marge Superior" />
-              <Line type="monotone" dataKey="lowerFuture" stroke="#f3e8ff" strokeWidth={1} strokeDasharray="3 3" dot={false} name="Marge Inferior" />
-
-              {/* Historical trend (solid) and future (dashed) separated */}
-              <Line type="monotone" dataKey="predictedPast" stroke="#7e22ce" strokeWidth={2} dot={false} name="Tendència Històrica" />
-              <Line type="monotone" dataKey="predictedFuture" stroke="#a855f7" strokeWidth={2} strokeDasharray="5 5" dot={false} name="Predicció" />
-
-              {/* Optional per-model lines (single selected model) */}
-              {models && models.map((m: any) => {
-                const key = `model_${m.name.replace(/\s+/g, '_')}`;
-                return selectedModel === m.name ? (
-                  <Line key={m.name} type="monotone" dataKey={key} stroke={m.color || '#999'} strokeWidth={1.5} strokeDasharray="3 3" dot={false} name={m.name} />
-                ) : null;
-              })}
-
-              {/* Ensemble line (main) shown when Ensemble selected */}
-              {selectedModel === 'Ensemble' && <Line type="monotone" dataKey="predictedFuture" stroke="#a855f7" strokeWidth={2} strokeDasharray="5 5" dot={false} />}
-
-              {/* Actual Weight Dots (only history) */}
-              <Line
-                type="monotone"
-                dataKey="weight"
-                stroke="transparent"
-                dot={{ r: 2, fill: '#9ca3af', fillOpacity: 0.5 }}
-                activeDot={false}
-                name="Pes Real"
-              />
-
-            </ComposedChart>
-          </ResponsiveContainer>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-slate-900">Evolució i projecció</h4>
+                <p className="mt-1 text-xs text-slate-500">Punts: registres · línia contínua: ajust · discontínua: previsió</p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                Model
+                <select value={selectedModel} onChange={event => selectModel(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm text-slate-700">
+                  <option value="Ensemble">{modelLabels.Ensemble}</option>
+                  {models.map(model => <option key={model.name} value={model.name}>{modelLabels[model.name]}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="mt-4 h-[300px]">
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                  <XAxis dataKey="date" type="number" scale="time" domain={['dataMin', 'dataMax']} tickFormatter={date => new Date(date).toLocaleDateString('ca-ES', { day: '2-digit', month: '2-digit' })} tick={{ fontSize: 11 }} stroke="#94a3b8" minTickGap={30} />
+                  <YAxis domain={chartDomain} tick={{ fontSize: 11 }} stroke="#94a3b8" unit=" kg" width={55} />
+                  <Tooltip labelFormatter={value => dateLabel(new Date(value))} formatter={(value: number, name: string) => [`${formatNumber(value)} kg`, name]} />
+                  <ReferenceLine y={lastRecord.weight} stroke="#cbd5e1" strokeDasharray="3 3" />
+                  <Line type="monotone" dataKey="historical" name="Ajust" stroke="#7e22ce" strokeWidth={2} dot={false} />
+                  <Line type="monotone" dataKey="future" name="Previsió" stroke="#a855f7" strokeWidth={2.5} strokeDasharray="6 4" dot={false} />
+                  <Line dataKey="weight" name="Pes registrat" stroke="transparent" dot={{ r: 2.5, fill: '#64748b' }} activeDot={{ r: 4 }} />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
         </div>
+      </section>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <section className="panel p-5 sm:p-6">
+          <h4 className="section-title">Previsions intermèdies</h4>
+          <p className="section-subtitle">Segons {modelLabels[selectedModel].toLowerCase()}, des de l’últim registre.</p>
+          <div className="mt-4 divide-y divide-slate-100">
+            {checkpoints.map(day => {
+              const point = selectedPoints[historicalCount + day - 1];
+              return (
+                <div key={day} className="flex items-center justify-between gap-3 py-3">
+                  <div><p className="text-sm font-semibold text-slate-800">En {day} dies</p><p className="text-xs text-slate-400">{dateLabel(point.date)}</p></div>
+                  <div className="text-right"><p className="text-sm font-bold text-slate-900">{formatNumber(point.predicted)} kg</p><p className="text-xs text-slate-500">{signed(point.predicted - lastRecord.weight)} kg</p></div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="panel p-5 sm:p-6">
+          <h4 className="section-title">Comparativa de models</h4>
+          <p className="section-subtitle">Estimacions a {forecastDays} dies. Selecciona un model per veure’n la trajectòria.</p>
+          <div className="mt-4 space-y-2">
+            {models.map(model => {
+              const value = model.points[model.points.length - 1].predicted;
+              return (
+                <button key={model.name} type="button" onClick={() => selectModel(model.name)} aria-pressed={selectedModel === model.name} className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left transition ${selectedModel === model.name ? 'border-purple-300 bg-purple-50' : 'border-slate-100 hover:bg-slate-50'}`}>
+                  <span className="text-sm font-semibold text-slate-700">{modelLabels[model.name]}</span>
+                  <span className="whitespace-nowrap text-sm font-bold text-slate-900">{formatNumber(value)} kg <span className="ml-1 text-xs font-normal text-slate-500">({signed(value - lastRecord.weight)})</span></span>
+                </button>
+              );
+            })}
+          </div>
+          <details className="mt-4 text-sm text-slate-600">
+            <summary className="cursor-pointer font-semibold">Ajustar els models</summary>
+            <div className="mt-3 flex flex-wrap gap-4">
+              <label className="flex items-center gap-2">Suavització α <input aria-label="Suavització alfa" type="range" min="0.01" max="1" step="0.01" value={alpha} onChange={event => setAlpha(Number(event.target.value))} /> {alpha.toFixed(2)}</label>
+              <label className="flex items-center gap-2">Finestra <input aria-label="Finestra de mitjana mòbil" type="number" min="1" max="30" value={maWindow} onChange={event => setMaWindow(Math.min(30, Math.max(1, Number(event.target.value) || 1)))} className="date-input w-16" /> registres</label>
+              <label className="flex items-center gap-2">Mostres <input aria-label="Mostres del conjunt de tendències" type="number" min="1" max="200" value={forestSize} onChange={event => setForestSize(Math.min(200, Math.max(1, Number(event.target.value) || 1)))} className="date-input w-16" /></label>
+            </div>
+          </details>
+        </section>
       </div>
+      <p className="px-1 text-xs leading-relaxed text-slate-500">Les previsions són extrapolacions orientatives, no garanties ni consell mèdic. La mitjana combina quatre models; les diferències entre ells no són un interval de confiança. Com més llunyana sigui la data, més incerta pot ser l’estimació.</p>
     </div>
   );
 };
+
+const Metric: React.FC<{ label: string; value: string; detail: string }> = ({ label, value, detail }) => (
+  <div className="rounded-xl bg-slate-50 px-3 py-3">
+    <p className="text-xs font-semibold text-slate-500">{label}</p>
+    <p className="mt-1 text-sm font-bold text-slate-800">{value}</p>
+    <p className="mt-0.5 text-xs text-slate-400">{detail}</p>
+  </div>
+);
 
 export default PredictionSection;
